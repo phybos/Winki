@@ -1,0 +1,388 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SystemRole {
+  SUPERADMIN
+  ADMIN
+  USER
+}
+
+enum PermissionAction {
+  VIEW
+  COMMENT
+  CREATE
+  EDIT
+  DELETE
+  PUBLISH
+  MANAGE_ACCESS
+  MANAGE_STRUCTURE
+}
+
+enum PermissionTargetType {
+  SPACE
+  FOLDER
+  DOCUMENT
+  ATTACHMENT
+}
+
+enum AttachmentKind {
+  IMAGE
+  VIDEO
+  FILE
+}
+
+enum ArchiveItemType {
+  SPACE
+  FOLDER
+  DOCUMENT
+  ATTACHMENT
+}
+
+enum ActivityActorType {
+  USER
+  SYSTEM
+}
+
+enum SearchTargetType {
+  SPACE
+  FOLDER
+  DOCUMENT
+  ATTACHMENT
+}
+
+model User {
+  id                         String                       @id @default(cuid())
+  email                      String                       @unique
+  login                      String                       @unique
+  passwordHash               String                       @map("password_hash")
+  displayName                String                       @map("display_name")
+  role                       SystemRole                   @default(USER)
+  emailVerifiedAt            DateTime?                    @map("email_verified_at")
+  twoFactorEnabled           Boolean                      @default(false) @map("two_factor_enabled")
+  twoFactorSecret            String?                      @map("two_factor_secret")
+  disabledAt                 DateTime?                    @map("disabled_at")
+  createdAt                  DateTime                     @default(now()) @map("created_at")
+  updatedAt                  DateTime                     @updatedAt @map("updated_at")
+  sessions                   Session[]
+  emailVerificationTokens    EmailVerificationToken[]
+  passwordResetTokens        PasswordResetToken[]
+  preferences                UserPreferences?
+  spaces                     Space[]                      @relation("SpaceOwner")
+  folders                    Folder[]                     @relation("FolderCreator")
+  documents                  Document[]                   @relation("DocumentCreator")
+  attachments                Attachment[]                 @relation("AttachmentUploader")
+  permissions                Permission[]
+  activityLogs               ActivityLog[]                @relation("ActivityUser")
+  documentVersions           DocumentVersion[]            @relation("DocumentVersionAuthor")
+  shareLinks                 ShareLink[]                  @relation("ShareLinkCreator")
+  documentDrafts             DocumentDraft[]
+
+  @@map("users")
+}
+
+model Session {
+  id         String    @id @default(cuid())
+  userId     String    @map("user_id")
+  tokenHash  String    @unique @map("token_hash")
+  userAgent  String?   @map("user_agent")
+  ipAddress  String?   @map("ip_address")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  lastUsedAt DateTime  @default(now()) @map("last_used_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_verification_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model UserPreferences {
+  id              String   @id @default(cuid())
+  userId          String   @unique @map("user_id")
+  theme           String   @default("system")
+  density         String   @default("comfortable")
+  editorFontSize  Int      @default(15) @map("editor_font_size")
+  toolbarConfig   Json     @default("{}") @map("toolbar_config")
+  quickActions    Json     @default("[]") @map("quick_actions")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+model Space {
+  id          String       @id @default(cuid())
+  name        String
+  slug        String       @unique
+  description String?
+  ownerId     String       @map("owner_id")
+  deletedAt   DateTime?    @map("deleted_at")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+  owner       User         @relation("SpaceOwner", fields: [ownerId], references: [id])
+  folders     Folder[]
+  documents   Document[]
+  attachments Attachment[]
+
+  @@index([deletedAt])
+  @@map("spaces")
+}
+
+model Folder {
+  id             String     @id @default(cuid())
+  name           String
+  slug           String
+  spaceId        String     @map("space_id")
+  parentFolderId String?    @map("parent_folder_id")
+  createdById    String     @map("created_by_id")
+  position       Int        @default(0)
+  deletedAt      DateTime?  @map("deleted_at")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+  space          Space      @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  parentFolder   Folder?    @relation("FolderTree", fields: [parentFolderId], references: [id])
+  childFolders   Folder[]   @relation("FolderTree")
+  createdBy      User       @relation("FolderCreator", fields: [createdById], references: [id])
+  documents      Document[]
+
+  @@unique([spaceId, parentFolderId, slug])
+  @@index([spaceId])
+  @@index([deletedAt])
+  @@map("folders")
+}
+
+model Document {
+  id              String            @id @default(cuid())
+  title           String
+  slug            String
+  contentMarkdown String            @default("") @map("content_markdown")
+  description     String?
+  tags            String[]          @default([])
+  spaceId         String            @map("space_id")
+  folderId        String?           @map("folder_id")
+  createdById     String            @map("created_by_id")
+  publishedAt     DateTime?         @map("published_at")
+  deletedAt       DateTime?         @map("deleted_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+  space           Space             @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  folder          Folder?           @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  createdBy       User              @relation("DocumentCreator", fields: [createdById], references: [id])
+  attachments     Attachment[]
+  versions        DocumentVersion[]
+  drafts          DocumentDraft[]
+
+  @@unique([spaceId, folderId, slug])
+  @@index([spaceId])
+  @@index([folderId])
+  @@index([deletedAt])
+  @@map("documents")
+}
+
+model DocumentDraft {
+  id              String   @id @default(cuid())
+  documentId      String   @map("document_id")
+  userId          String   @map("user_id")
+  title           String?
+  contentMarkdown String   @map("content_markdown")
+  baseVersion     Int?     @map("base_version")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  document        Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, userId])
+  @@index([documentId])
+  @@index([userId])
+  @@map("document_drafts")
+}
+
+model DocumentVersion {
+  id              String   @id @default(cuid())
+  documentId      String   @map("document_id")
+  authorId        String   @map("author_id")
+  version         Int
+  title           String
+  contentMarkdown String   @map("content_markdown")
+  source          String   @default("manual")
+  createdAt       DateTime @default(now()) @map("created_at")
+  document        Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  author          User     @relation("DocumentVersionAuthor", fields: [authorId], references: [id])
+
+  @@unique([documentId, version])
+  @@index([documentId])
+  @@map("document_versions")
+}
+
+model Attachment {
+  id           String         @id @default(cuid())
+  filename     String
+  extension    String
+  mimeType     String         @map("mime_type")
+  sizeBytes    Int            @map("size_bytes")
+  storageKey   String         @unique @map("storage_key")
+  kind         AttachmentKind @default(FILE)
+  spaceId      String         @map("space_id")
+  documentId   String?        @map("document_id")
+  uploadedById String         @map("uploaded_by_id")
+  deletedAt    DateTime?      @map("deleted_at")
+  createdAt    DateTime       @default(now()) @map("created_at")
+  space        Space          @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  document     Document?      @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  uploadedBy   User           @relation("AttachmentUploader", fields: [uploadedById], references: [id])
+
+  @@index([spaceId])
+  @@index([documentId])
+  @@index([deletedAt])
+  @@map("attachments")
+}
+
+model Permission {
+  id         String               @id @default(cuid())
+  targetType PermissionTargetType @map("target_type")
+  targetId   String               @map("target_id")
+  action     PermissionAction
+  userId     String?              @map("user_id")
+  role       SystemRole?
+  allow      Boolean              @default(true)
+  createdBy  String?              @map("created_by")
+  createdAt  DateTime             @default(now()) @map("created_at")
+  updatedAt  DateTime             @updatedAt @map("updated_at")
+  user       User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([targetType, targetId])
+  @@index([userId])
+  @@index([role])
+  @@map("permissions")
+}
+
+model ActivityLog {
+  id          String            @id @default(cuid())
+  actorType   ActivityActorType @default(USER) @map("actor_type")
+  actorUserId String?           @map("actor_user_id")
+  action      String
+  targetType  String?           @map("target_type")
+  targetId    String?           @map("target_id")
+  ipAddress   String?           @map("ip_address")
+  userAgent   String?           @map("user_agent")
+  metadata    Json              @default("{}")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  actorUser   User?             @relation("ActivityUser", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([actorUserId])
+  @@index([action])
+  @@index([targetType, targetId])
+  @@index([createdAt])
+  @@map("activity_logs")
+}
+
+model TrashItem {
+  id              String          @id @default(cuid())
+  itemType        ArchiveItemType @map("item_type")
+  itemId          String          @map("item_id")
+  deletedByUserId String?         @map("deleted_by_user_id")
+  deletedAt       DateTime        @default(now()) @map("deleted_at")
+  purgeAfter      DateTime        @map("purge_after")
+  restoredAt      DateTime?       @map("restored_at")
+  purgedAt        DateTime?       @map("purged_at")
+  metadata        Json            @default("{}")
+
+  @@unique([itemType, itemId])
+  @@index([purgeAfter])
+  @@index([restoredAt])
+  @@index([purgedAt])
+  @@map("trash_items")
+}
+
+model AppSetting {
+  key       String   @id
+  value     Json
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("app_settings")
+}
+
+model SearchIndex {
+  id              String           @id @default(cuid())
+  targetType      SearchTargetType @map("target_type")
+  targetId        String           @map("target_id")
+  title           String
+  body            String           @default("")
+  tags            String[]         @default([])
+  spaceId         String?          @map("space_id")
+  folderId        String?          @map("folder_id")
+  documentId      String?          @map("document_id")
+  ownerUserId     String?          @map("owner_user_id")
+  targetCreatedAt DateTime?        @map("target_created_at")
+  targetUpdatedAt DateTime?        @map("target_updated_at")
+  deletedAt       DateTime?        @map("deleted_at")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  @@unique([targetType, targetId])
+  @@index([targetType])
+  @@index([spaceId])
+  @@index([folderId])
+  @@index([documentId])
+  @@index([ownerUserId])
+  @@index([deletedAt])
+  @@map("search_indexes")
+}
+
+model ShareLink {
+  id            String               @id @default(cuid())
+  tokenHash     String               @unique @map("token_hash")
+  targetType    PermissionTargetType @map("target_type")
+  targetId      String               @map("target_id")
+  fragmentType  String?              @map("fragment_type")
+  fragmentValue String?              @map("fragment_value")
+  createdById   String               @map("created_by_id")
+  expiresAt     DateTime?            @map("expires_at")
+  revokedAt     DateTime?            @map("revoked_at")
+  maxUses       Int?                 @map("max_uses")
+  useCount      Int                  @default(0) @map("use_count")
+  createdAt     DateTime             @default(now()) @map("created_at")
+  updatedAt     DateTime             @updatedAt @map("updated_at")
+  createdBy     User                 @relation("ShareLinkCreator", fields: [createdById], references: [id])
+
+  @@index([targetType, targetId])
+  @@index([createdById])
+  @@index([expiresAt])
+  @@index([revokedAt])
+  @@map("share_links")
+}
